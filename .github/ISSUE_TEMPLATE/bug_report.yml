@@ -1,0 +1,24 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      placeholder: ctxbloat --details
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Terminal output. Remove paths or names you don't want public. Never attach session files.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: ctxbloat version, agent and version, Node version, OS
+      placeholder: ctxbloat 0.1.0, Claude Code 2.3, Node 24.11, macOS 15

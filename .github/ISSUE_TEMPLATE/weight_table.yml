@@ -1,0 +1,15 @@
+name: Weight table server
+description: Add an MCP server to the weight table, or correct a number
+labels: [weight-table]
+body:
+  - type: input
+    id: package
+    attributes:
+      label: npm package and exact version
+      placeholder: "@modelcontextprotocol/server-memory@2.0.1"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Arguments it needs to start without credentials, or what's wrong with the current number

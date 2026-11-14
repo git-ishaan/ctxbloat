@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Usage guide
+    url: https://github.com/git-ishaan/ctxbloat/blob/main/docs/guide.md
+    about: Commands, how numbers are measured, troubleshooting
