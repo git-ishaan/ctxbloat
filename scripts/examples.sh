@@ -26,7 +26,8 @@ ctxbloat --version
 eval "$(node --input-type=module -e '
 import { world } from "./dist/test/helpers.js";
 const w = world();
-console.log(`export HOME="${w.home}" CTXBLOAT_HOME="${w.env.CTXBLOAT_HOME}" PROJECT="${w.project}"`);
+const slash = (p) => p.replaceAll("\\", "/"); // Git Bash on Windows
+console.log(`export HOME="${slash(w.home)}" CTXBLOAT_HOME="${slash(w.env.CTXBLOAT_HOME)}" PROJECT="${slash(w.project)}"`);
 ')"
 case "$HOME" in *ctxbloat-*/home) ;; *) echo "test HOME wasn't set up" >&2; exit 1 ;; esac
 trap 'rm -rf "${HOME%/home}"' EXIT
