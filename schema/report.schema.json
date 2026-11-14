@@ -1,0 +1,130 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/git-ishaan/ctxbloat/schema/report.schema.json",
+  "title": "ctxbloat report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "project", "agents", "overhead", "during", "latest", "averages", "waste", "fixes", "notes"],
+  "definitions": {
+    "agent": { "enum": ["claude-code", "codex", "gemini", "cursor"] },
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "tokens", "estimated"],
+      "properties": {
+        "name": { "type": "string" },
+        "tokens": { "type": "integer", "minimum": 0 },
+        "estimated": { "type": "boolean" },
+        "children": { "type": "array", "items": { "$ref": "#/definitions/part" } }
+      }
+    },
+    "named": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "tokens"],
+      "properties": { "name": { "type": "string" }, "tokens": { "type": "integer", "minimum": 0 } }
+    }
+  },
+  "properties": {
+    "version": { "type": "string" },
+    "project": { "type": "string" },
+    "agents": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["agent", "sessions"], "properties": { "agent": { "$ref": "#/definitions/agent" }, "sessions": { "type": "integer", "minimum": 1 } } }
+    },
+    "overhead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "parts", "estimated", "source", "agent"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "parts": { "type": "array", "items": { "$ref": "#/definitions/part" } },
+        "estimated": { "type": "boolean" },
+        "source": { "type": "string", "description": "How the overhead was measured." },
+        "agent": { "$ref": "#/definitions/agent" },
+        "started": { "type": "string", "format": "date-time" }
+      }
+    },
+    "during": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "share", "top"],
+        "properties": {
+          "name": { "type": "string" },
+          "share": { "type": "number", "minimum": 0, "maximum": 100, "description": "Average percent of the context at the end of a session." },
+          "top": { "type": "array", "items": { "$ref": "#/definitions/named" } }
+        }
+      }
+    },
+    "latest": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["agent", "id", "context", "parts"],
+          "properties": { "agent": { "$ref": "#/definitions/agent" }, "id": { "type": "string" }, "context": { "type": "integer", "minimum": 0 }, "parts": { "type": "array", "items": { "$ref": "#/definitions/part" } } }
+        }
+      ]
+    },
+    "averages": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["peakContext", "requests"],
+      "properties": { "peakContext": { "type": "integer", "minimum": 0 }, "requests": { "type": "integer", "minimum": 0 } }
+    },
+    "waste": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repeatedReads", "noisyCommands", "unusedServers", "rulesFiles"],
+      "properties": {
+        "repeatedReads": {
+          "type": "array",
+          "items": { "type": "object", "additionalProperties": false, "required": ["file", "perSession", "sessions"], "properties": { "file": { "type": "string" }, "perSession": { "type": "number" }, "sessions": { "type": "integer" } } }
+        },
+        "noisyCommands": {
+          "type": "array",
+          "items": { "type": "object", "additionalProperties": false, "required": ["command", "avgTokens", "runs"], "properties": { "command": { "type": "string" }, "avgTokens": { "type": "integer" }, "runs": { "type": "integer" } } }
+        },
+        "unusedServers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["agent", "server", "configuredIn", "tools", "tokens"],
+            "properties": { "agent": { "$ref": "#/definitions/agent" }, "server": { "type": "string" }, "configuredIn": { "type": "string" }, "tools": { "type": "integer" }, "tokens": { "type": "integer" } }
+          }
+        },
+        "rulesFiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "tokens", "sections"],
+            "properties": { "path": { "type": "string" }, "tokens": { "type": "integer" }, "sections": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["heading", "tokens"], "properties": { "heading": { "type": "string" }, "tokens": { "type": "integer" } } } } }
+          }
+        }
+      }
+    },
+    "fixes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "kind", "savesPerTurn", "savesPer", "detail"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "kind": { "enum": ["automatic", "suggestion"] },
+          "savesPerTurn": { "type": "integer", "minimum": 0, "description": "Estimated tokens saved per turn, or per run for noisy commands." },
+          "savesPer": { "enum": ["turn", "occurrence"] },
+          "detail": { "type": "string" },
+          "action": { "type": "object", "additionalProperties": false, "required": ["agent", "servers"], "properties": { "agent": { "$ref": "#/definitions/agent" }, "servers": { "type": "array", "items": { "type": "string" } } } }
+        }
+      }
+    },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  }
+}
