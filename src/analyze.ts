@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import { claudeToolPrefix, configuredServers, type ServerConfig } from "./mcp.js";
 import { type Agent, AGENT_LABELS, type Fix, type Item, type Part, type Report, type Session, UserError } from "./model.js";
 import type { ProbeResult } from "./probe.js";
@@ -32,7 +33,8 @@ const est = (i: Item) => estimateTokens(i.chars, dense(i));
 function projectCandidates(cwd: string): string[] {
   const out = [cwd];
   try {
-    const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    // git prints forward slashes on Windows too; resolve() gives the platform's form.
+    const root = resolve(execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
     if (root && root !== cwd) out.push(root);
   } catch {
     // not a git repository
@@ -195,7 +197,7 @@ export function analyze(opts: AnalyzeOptions): Report {
     for (const i of s.items) {
       // Claude Code reads absolute paths, Codex's `cat` relative ones: both count as the same file.
       if (i.kind === "tool_result" && READ_TOOLS.test(i.tool ?? "") && i.label) {
-        const file = shortPath(i.label.replaceAll("\\", "/"), project.replaceAll("\\", "/"));
+        const file = shortPath(i.label, project);
         reads.set(file, (reads.get(file) ?? 0) + 1);
       }
       if (i.kind === "tool_result" && SHELL_TOOLS.test(i.tool ?? "") && i.label) {
@@ -286,7 +288,11 @@ function scaleFor(s: Session, rules: RulesFile[], probe?: ProbeResult[]): number
 const contextStart = (s: Session, at: number) => Math.max(0, ...(s.compactions ?? []).filter((c) => c < at));
 
 const byAgentCount = (sessions: Session[], agent: Agent) => sessions.filter((s) => s.agent === agent).length;
-const shortPath = (p: string, project: string) => (p.startsWith(`${project}/`) ? p.slice(project.length + 1) : p);
+/** A path inside the project as "src/x.ts" (either separator, since agents log both on Windows); others unchanged. */
+export function shortPath(p: string, project: string): string {
+  const [a, b] = [p.replaceAll("\\", "/"), project.replaceAll("\\", "/")];
+  return a.startsWith(`${b}/`) ? a.slice(b.length + 1) : p;
+}
 
 function disableHint(agent: Agent): string {
   if (agent === "codex") return "Set enabled = false in that server's [mcp_servers.<name>] table (~/.codex/config.toml, or a project .codex/config.toml).";

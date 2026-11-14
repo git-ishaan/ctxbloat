@@ -1,10 +1,11 @@
+import { shortPath } from "./analyze.js";
 import { AGENT_LABELS, type Part, type Report } from "./model.js";
 
 const n = (x: number) => Math.round(x).toLocaleString("en-US");
 const pad = (s: string, w: number) => (s.length >= w ? s : s + " ".repeat(w - s.length));
 const lpad = (s: string, w: number) => (s.length >= w ? s : " ".repeat(w - s.length) + s);
 const home = (p: string) => (process.env.HOME && p.startsWith(process.env.HOME) ? `~${p.slice(process.env.HOME.length)}` : p);
-const rel = (p: string, project: string) => (p.startsWith(`${project}/`) ? p.slice(project.length + 1) : home(p));
+const rel = (p: string, project: string) => (shortPath(p, project) === p ? home(p) : shortPath(p, project));
 
 export function renderTerminal(r: Report, opts: { details?: boolean } = {}): string {
   const out: string[] = [];
