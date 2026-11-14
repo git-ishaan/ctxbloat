@@ -1,0 +1,69 @@
+{
+  "method": "ctxbloat 0.1.0 probe: initialize, then tools/list (every page); tokens ≈ characters of {name, description, input_schema} ÷ 3.1",
+  "servers": [
+    {
+      "name": "notion",
+      "package": "@notionhq/notion-mcp-server",
+      "version": "2.6.1",
+      "ok": true,
+      "tools": 24,
+      "tokens": 24096
+    },
+    {
+      "name": "chrome-devtools",
+      "package": "chrome-devtools-mcp",
+      "version": "1.12.0",
+      "ok": true,
+      "tools": 32,
+      "tokens": 8966
+    },
+    {
+      "name": "playwright",
+      "package": "@playwright/mcp",
+      "version": "0.0.83",
+      "ok": true,
+      "tools": 25,
+      "tokens": 5684
+    },
+    {
+      "name": "filesystem",
+      "package": "@modelcontextprotocol/server-filesystem",
+      "version": "2.1.0",
+      "ok": true,
+      "tools": 14,
+      "tokens": 2610
+    },
+    {
+      "name": "everything",
+      "package": "@modelcontextprotocol/server-everything",
+      "version": "2.1.0",
+      "ok": true,
+      "tools": 16,
+      "tokens": 2376
+    },
+    {
+      "name": "context7",
+      "package": "@upstash/context7-mcp",
+      "version": "4.4.4",
+      "ok": true,
+      "tools": 2,
+      "tokens": 1595
+    },
+    {
+      "name": "memory",
+      "package": "@modelcontextprotocol/server-memory",
+      "version": "2.0.1",
+      "ok": true,
+      "tools": 9,
+      "tokens": 1445
+    },
+    {
+      "name": "sequential-thinking",
+      "package": "@modelcontextprotocol/server-sequential-thinking",
+      "version": "2.0.0",
+      "ok": true,
+      "tools": 1,
+      "tokens": 1304
+    }
+  ]
+}
