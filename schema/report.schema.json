@@ -4,7 +4,7 @@
   "title": "ctxbloat report",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "project", "agents", "overhead", "during", "latest", "averages", "waste", "fixes", "notes"],
+  "required": ["version", "project", "agents", "overhead", "during", "latest", "averages", "waste", "compaction", "fixes", "notes"],
   "definitions": {
     "agent": { "enum": ["claude-code", "codex", "gemini", "cursor"] },
     "part": {
@@ -78,7 +78,7 @@
     "waste": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["repeatedReads", "noisyCommands", "unusedServers", "rulesFiles"],
+      "required": ["repeatedReads", "noisyCommands", "unusedServers", "rulesFiles", "rulesLint"],
       "properties": {
         "repeatedReads": {
           "type": "array",
@@ -105,7 +105,30 @@
             "required": ["path", "tokens", "sections"],
             "properties": { "path": { "type": "string" }, "tokens": { "type": "integer" }, "sections": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["heading", "tokens"], "properties": { "heading": { "type": "string" }, "tokens": { "type": "integer" } } } } }
           }
+        },
+        "rulesLint": {
+          "type": "object",
+          "description": "SF1: instructions an agent loads more than once, and instructions that contradict each other.",
+          "additionalProperties": false,
+          "required": ["duplicates", "conflicts"],
+          "properties": {
+            "duplicates": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["agent", "text", "tokens", "places"], "properties": { "agent": { "$ref": "#/definitions/agent" }, "text": { "type": "string" }, "tokens": { "type": "integer", "description": "Tokens the extra copies cost on every request." }, "places": { "type": "array", "items": { "type": "string" } } } } },
+            "conflicts": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["agent", "a", "b"], "properties": { "agent": { "$ref": "#/definitions/agent" }, "a": { "type": "object", "additionalProperties": false, "required": ["place", "text"], "properties": { "place": { "type": "string", "description": "path:line" }, "text": { "type": "string" } } }, "b": { "type": "object", "additionalProperties": false, "required": ["place", "text"], "properties": { "place": { "type": "string", "description": "path:line" }, "text": { "type": "string" } } } } } }
+          }
         }
+      }
+    },
+    "compaction": {
+      "type": "object",
+      "description": "SF3: how often sessions were compacted, and the average share of each source at the last request before a compaction.",
+      "additionalProperties": false,
+      "required": ["sessions", "compacted", "compactions", "auto", "before"],
+      "properties": {
+        "sessions": { "type": "integer" },
+        "compacted": { "type": "integer" },
+        "compactions": { "type": "integer" },
+        "auto": { "type": ["integer", "null"], "description": "Automatic compactions (context full); null when no compacted session logs the trigger." },
+        "before": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["name", "share"], "properties": { "name": { "type": "string" }, "share": { "type": "number" } } } }
       }
     },
     "fixes": {

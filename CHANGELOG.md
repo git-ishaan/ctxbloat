@@ -12,3 +12,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - `ctxbloat fix --apply` disables unused Claude Code MCP servers for one project, with preview, confirmation and backup; `ctxbloat undo`; `ctxbloat compare`; a before/after card with totals only.
 - `--json` with a schema, and a single offline HTML report with a flame graph, treemap and table.
 - The MCP server weight table script with pinned server versions.
+- Rules-file lint: instructions an agent loads more than once, and instructions that contradict each other, with `path:line`.
+- Compaction tracker: compacted sessions, automatic compactions, and what filled the context just before.
+- `ctxbloat sessions` and `ctxbloat compare <a> <b>`: two sessions side by side.
+- `ctxbloat check --max-overhead <n>`: a configuration budget per agent for CI, without sessions.

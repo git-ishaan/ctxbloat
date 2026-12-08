@@ -1,12 +1,13 @@
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { analyze } from "./analyze.js";
+import { analyze, findSession, loadSessions, summarizeSession } from "./analyze.js";
+import { checkConfig } from "./check.js";
 import { applyPlan, listBackups, planFix, previewPlan, undo } from "./fix.js";
 import { configuredServers } from "./mcp.js";
 import { type Agent, AGENT_LABELS, type Report, UserError } from "./model.js";
 import { probeServer, type ProbeResult } from "./probe.js";
-import { renderCard, renderHtml, renderTerminal } from "./report.js";
+import { renderCard, renderCheck, renderCompare, renderHtml, renderSessions, renderTerminal } from "./report.js";
 import { AGENTS } from "./sources/index.js";
 
 export const VERSION: string = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
@@ -18,6 +19,9 @@ Usage
   ctxbloat fix             preview every fix; --apply makes the automatic one (with a backup)
   ctxbloat undo            revert the last applied fix (--list shows backups, --id picks one)
   ctxbloat compare         fixed overhead when you applied the fix vs now (start a new session first)
+  ctxbloat compare <a> <b> two sessions side by side: overhead by source, MCP servers, peak, compactions
+  ctxbloat sessions        recent sessions here, with the ids compare takes
+  ctxbloat check           what your rules files and MCP servers cost each agent; works in CI without sessions
   ctxbloat card            write ctxbloat-card.svg: before/after numbers only
 
 Options
@@ -28,13 +32,14 @@ Options
   --html              write ctxbloat-report.html: flame graph, treemap and table in one offline file
   --out-dir <dir>     where --html and card write (default: current folder)
   --probe-mcp         start your configured MCP servers to measure their tool definitions (lists them first)
+  --max-overhead <n>  with check: exit 1 if any agent's configuration costs more than n tokens
   --apply             with fix: make the automatic fix after the preview
   --yes               with fix --apply: don't ask for confirmation
   --exact             with undo: restore the backup byte for byte even if the file changed since
   -h, --help / -v, --version
 
 ctxbloat reads your agents' local session files and never uploads anything. ≈ marks estimates.
-Exit codes: 0 done, 1 nothing to do (fix/undo/compare), 2 usage or runtime error.`;
+Exit codes: 0 done, 1 nothing to do (fix/undo/compare) or over budget (check), 2 usage or runtime error.`;
 
 export interface CliIo {
   stdout: (s: string) => void;
@@ -60,6 +65,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
         html: { type: "boolean", default: false },
         "out-dir": { type: "string" },
         "probe-mcp": { type: "boolean", default: false },
+        "max-overhead": { type: "string" },
         apply: { type: "boolean", default: false },
         yes: { type: "boolean", default: false },
         exact: { type: "boolean", default: false },
@@ -77,7 +83,8 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
   if (v.help) return io.stdout(HELP), 0;
   if (v.version) return io.stdout(VERSION), 0;
   const command = args.positionals[0] ?? "report";
-  if (!["report", "fix", "undo", "compare", "card"].includes(command) || args.positionals.length > 1) {
+  const extra = args.positionals.length - 1;
+  if (!["report", "fix", "undo", "compare", "card", "sessions", "check"].includes(command) || (extra > 0 && !(command === "compare" && extra === 2))) {
     io.stderr(`Unknown command: ${args.positionals.join(" ")}\nRun ctxbloat --help for usage.`);
     return 2;
   }
@@ -105,8 +112,31 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       return 0;
     }
 
+    let budget: number | undefined;
+    if (v["max-overhead"] !== undefined) {
+      budget = Number(v["max-overhead"]);
+      if (!Number.isInteger(budget) || budget < 1) throw new UserError("--max-overhead takes a whole number of tokens, like 15000.");
+      if (command !== "check") throw new UserError("--max-overhead goes with ctxbloat check.");
+    }
+    if (command === "sessions" || (command === "compare" && extra === 2)) {
+      const loaded = loadSessions({ cwd, env: io.env, sessions: command === "compare" ? Math.max(sessions, 500) : sessions, ...(agents ? { agents } : {}) });
+      if (command === "sessions") {
+        const list = loaded.sessions.map((s) => summarizeSession(s, loaded.rules));
+        io.stdout(v.json ? JSON.stringify({ project: loaded.project, sessions: list }, null, 2) : renderSessions(loaded.project, list));
+        return 0;
+      }
+      const [a, b] = [findSession(loaded.sessions, args.positionals[1] as string), findSession(loaded.sessions, args.positionals[2] as string)].map((s) => summarizeSession(s, loaded.rules));
+      io.stdout(v.json ? JSON.stringify({ project: loaded.project, a, b }, null, 2) : renderCompare(a as ReturnType<typeof summarizeSession>, b as ReturnType<typeof summarizeSession>));
+      return 0;
+    }
+
     let probe: ProbeResult[] | undefined;
     if (v["probe-mcp"]) probe = await runProbe(io, cwd, agents ?? AGENTS, v.json);
+    if (command === "check") {
+      const result = checkConfig({ env: io.env, cwd, agents: agents ?? AGENTS, ...(probe ? { probe } : {}), ...(budget !== undefined ? { budget } : {}) });
+      io.stdout(v.json ? JSON.stringify(result, null, 2) : renderCheck(result));
+      return result.agents.some((x) => x.over) ? 1 : 0;
+    }
     const report = analyze({ cwd, env: io.env, sessions, version: VERSION, ...(agents ? { agents } : {}), ...(probe ? { probe } : {}) });
 
     if (command === "compare" || command === "card") {

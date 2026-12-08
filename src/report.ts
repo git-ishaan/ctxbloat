@@ -1,4 +1,5 @@
-import { shortPath } from "./analyze.js";
+import { type SessionSummary, shortPath } from "./analyze.js";
+import type { CheckResult } from "./check.js";
 import { AGENT_LABELS, type Part, type Report } from "./model.js";
 
 const n = (x: number) => Math.round(x).toLocaleString("en-US");
@@ -35,6 +36,13 @@ export function renderTerminal(r: Report, opts: { details?: boolean } = {}): str
     out.push(`    Peak context ≈ ${n(r.averages.peakContext)} tokens over ${n(r.averages.requests)} requests per session`);
   }
 
+  const c = r.compaction;
+  if (c.compacted > 0) {
+    const auto = c.auto === null ? "" : `, ${c.auto} automatic`;
+    out.push("", `  Compacted ${c.compacted} of ${c.sessions} session${c.sessions === 1 ? "" : "s"} (${c.compactions} compaction${c.compactions === 1 ? "" : "s"}${auto})`);
+    if (c.before.length > 0) out.push(`    just before: ${c.before.slice(0, 3).map((b) => `${b.name} ${b.share}%`).join(", ")}`);
+  } else if (opts.details) out.push("", `  No session was compacted (${c.sessions} analyzed).`);
+
   if (r.fixes.length > 0) {
     out.push("", `  ${pad("Top fixes", 60)} saves`);
     r.fixes.slice(0, opts.details ? r.fixes.length : 3).forEach((f, i) => {
@@ -58,6 +66,14 @@ export function renderTerminal(r: Report, opts: { details?: boolean } = {}): str
       out.push("", "  Commands with big output");
       for (const c of w.noisyCommands.slice(0, 10)) out.push(`    ${pad(c.command, 30)} ≈ ${n(c.avgTokens)} tokens avg over ${c.runs} runs`);
     }
+    if (w.rulesLint.duplicates.length > 0) {
+      out.push("", "  Instructions loaded more than once");
+      for (const d of w.rulesLint.duplicates.slice(0, 10)) out.push(`    "${d.text.slice(0, 60)}"  ${d.places.join(", ")}  ≈ ${n(d.tokens)} extra`);
+    }
+    if (w.rulesLint.conflicts.length > 0) {
+      out.push("", "  Instructions that contradict each other");
+      for (const x of w.rulesLint.conflicts.slice(0, 10)) out.push(`    ${x.a.place}  "${x.a.text.slice(0, 50)}"`, `      vs ${x.b.place}  "${x.b.text.slice(0, 50)}"`);
+    }
     for (const rf of w.rulesFiles) {
       out.push("", `  ${rel(rf.path, r.project)}  ≈ ${n(rf.tokens)} tokens`);
       for (const s of rf.sections) out.push(`    ${pad(s.heading.slice(0, 48), 50)} ≈ ${n(s.tokens)}`);
@@ -66,6 +82,52 @@ export function renderTerminal(r: Report, opts: { details?: boolean } = {}): str
   }
   for (const note of r.notes) out.push("", `  note: ${note}`);
   out.push("", "  ctxbloat fix        preview and apply fixes", "  ctxbloat --html     open the flame graph and treemap", "");
+  return out.join("\n");
+}
+
+const day = (iso?: string) => (iso ? iso.slice(0, 16).replace("T", " ") : "?");
+
+export function renderSessions(project: string, list: SessionSummary[]): string {
+  const out = [`ctxbloat sessions · ${home(project)}`, "", `  ${pad("agent", 12)} ${pad("id", 14)} ${pad("started", 17)} ${lpad("requests", 8)} ${lpad("peak", 9)} ${lpad("overhead", 9)}  compactions`];
+  for (const s of list) out.push(`  ${pad(AGENT_LABELS[s.agent], 12)} ${pad(s.id.slice(0, 12), 14)} ${pad(day(s.started), 17)} ${lpad(n(s.requests), 8)} ${lpad(n(s.peakContext), 9)} ${lpad(n(s.overhead.total), 9)}  ${s.compactions || ""}`);
+  out.push("", "  ctxbloat compare <id> <id>   compares two of them (a prefix of the id is enough)", "");
+  return out.join("\n");
+}
+
+/** SF4: two sessions side by side, fixed overhead split by source and MCP server, then peak, requests, compactions. */
+export function renderCompare(a: SessionSummary, b: SessionSummary): string {
+  const change = (x: number, y: number) => {
+    const d = y - x;
+    if (d === 0) return "same";
+    return `${d > 0 ? "+" : "−"}${n(Math.abs(d))}${x > 0 ? ` (${d > 0 ? "+" : "−"}${Math.round((Math.abs(d) / x) * 100)}%)` : ""}`;
+  };
+  const row = (name: string, x: number, y: number, approx = true) => `  ${pad(name, 30)} ${lpad(`${approx ? "≈ " : ""}${n(x)}`, 10)} ${lpad(`${approx ? "≈ " : ""}${n(y)}`, 10)}   ${change(x, y)}`;
+  const label = (s: SessionSummary) => `${AGENT_LABELS[s.agent]} ${s.id.slice(0, 8)} (${day(s.started)})`;
+  const out = [`ctxbloat compare`, `  A  ${label(a)}`, `  B  ${label(b)}`, "", `  ${pad("", 30)} ${lpad("A", 10)} ${lpad("B", 10)}   change`];
+  out.push(row("Fixed overhead", a.overhead.total, b.overhead.total));
+  const names = [...new Set([...a.overhead.parts, ...b.overhead.parts].map((p) => p.name))];
+  for (const name of names) {
+    const [pa, pb] = [a.overhead.parts.find((p) => p.name === name), b.overhead.parts.find((p) => p.name === name)];
+    out.push(row(`  ${name}`, pa?.tokens ?? 0, pb?.tokens ?? 0));
+    const kids = [...new Set([...(pa?.children ?? []), ...(pb?.children ?? [])].map((c) => c.name))];
+    for (const k of kids) out.push(row(`    ${k}`, pa?.children?.find((c) => c.name === k)?.tokens ?? 0, pb?.children?.find((c) => c.name === k)?.tokens ?? 0));
+  }
+  out.push(row("Peak context", a.peakContext, b.peakContext, false), row("Requests", a.requests, b.requests, false), row("Compactions", a.compactions, b.compactions, false));
+  out.push("", "  Totals come from the usage each agent logged; the split by source is estimated (≈).", "");
+  return out.join("\n");
+}
+
+/** F10: each agent's configuration cost, item by item, against the budget. */
+export function renderCheck(r: CheckResult): string {
+  const out = [`ctxbloat check · ${home(r.project)}${r.budget !== undefined ? ` · budget ${n(r.budget)} tokens per agent` : ""}`];
+  if (r.agents.length === 0) out.push("", "  No rules files or MCP servers found for any agent here.");
+  for (const a of r.agents) {
+    const verdict = r.budget === undefined ? "" : a.over ? `   OVER by ${n(a.total - r.budget)}` : "   ok";
+    out.push("", `  ${pad(AGENT_LABELS[a.agent], 28)} ≈ ${lpad(n(a.total), 7)}${verdict}`);
+    for (const i of a.items) out.push(`    ${pad(`${i.kind === "mcp" ? "MCP " : ""}${i.name}`.slice(0, 40), 42)} ${i.tokens === null ? lpad("?", 9) : `≈ ${lpad(n(i.tokens), 7)}`}   ${i.source}`);
+    if (a.unmeasured > 0) out.push(`    ${a.unmeasured} MCP server${a.unmeasured === 1 ? "" : "s"} not measured: the total is a lower bound.`);
+  }
+  out.push("", "  Rules files and MCP tool definitions only; each agent's own system prompt and built-in tools come on top.", "");
   return out.join("\n");
 }
 

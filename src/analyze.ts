@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { claudeToolPrefix, configuredServers, type ServerConfig } from "./mcp.js";
-import { type Agent, AGENT_LABELS, type Fix, type Item, type Part, type Report, type Session, UserError } from "./model.js";
+import { type Agent, AGENT_LABELS, type Fix, type Item, type Part, type Report, type Request, type Session, UserError } from "./model.js";
 import type { ProbeResult } from "./probe.js";
-import { rulesFiles, type RulesFile } from "./rules.js";
+import { lintRules, rulesFiles, type RulesFile } from "./rules.js";
 import { AGENTS, findSessions } from "./sources/index.js";
 import { estimateTokens } from "./tokens.js";
 
@@ -98,9 +99,12 @@ function partList(list: [string, number, Part[]?][], estimated: boolean): Part[]
   return list.filter(([, t]) => t >= 0.5).map(([name, t, children]) => ({ name, tokens: Math.round(t), estimated, ...(children && children.length > 0 ? { children } : {}) }));
 }
 
-/** Context composition at a session's last request: overhead plus each kind of item, adding up to the logged size (A2). */
-export function composition(s: Session, overhead: SessionOverhead): { context: number; parts: Part[] } {
-  const last = s.requests.at(-1);
+/**
+ * Context composition at a session's last request (or `at`, an earlier one): overhead plus each kind of item,
+ * adding up to the logged size (A2).
+ */
+export function composition(s: Session, overhead: SessionOverhead, at?: Request): { context: number; parts: Part[] } {
+  const last = at ?? s.requests.at(-1);
   const end = last?.at ?? s.items.length;
   const inContext = s.items.slice(contextStart(s, end), end);
   const groups = new Map<string, { tokens: number; children: Map<string, number> }>();
@@ -140,7 +144,15 @@ function usedServers(s: Session, servers: ServerConfig[]): Set<string> {
   return used;
 }
 
-export function analyze(opts: AnalyzeOptions): Report {
+export interface Loaded {
+  project: string;
+  /** Newest first. */
+  sessions: Session[];
+  rules: RulesFile[];
+}
+
+/** The sessions recorded for the folder (or its git root), newest first, and the rules files their agents load. */
+export function loadSessions(opts: AnalyzeOptions): Loaded {
   const agents = opts.agents ?? AGENTS;
   const limit = opts.sessions ?? 20;
   let project = opts.cwd;
@@ -156,7 +168,12 @@ export function analyze(opts: AnalyzeOptions): Report {
     throw new UserError(`No ${agents.map((a) => AGENT_LABELS[a]).join(", ")} sessions found for ${opts.cwd}. Run ctxbloat from the folder you start your agent in, after at least one session.`);
   }
   sessions.sort((a, b) => (b.started?.getTime() ?? 0) - (a.started?.getTime() ?? 0));
-  const rules = rulesFiles(opts.env, project, agents);
+  return { project, sessions, rules: rulesFiles(opts.env, project, agents) };
+}
+
+export function analyze(opts: AnalyzeOptions): Report {
+  const agents = opts.agents ?? AGENTS;
+  const { project, sessions, rules } = loadSessions(opts);
   const servers = configuredServers(opts.env, project, agents);
   const notes: string[] = [];
 
@@ -232,6 +249,33 @@ export function analyze(opts: AnalyzeOptions): Report {
       unusedServers.push({ agent, server: sv.name, configuredIn: sv.configuredIn, tools: probed?.tools.length ?? 0, tokens });
     }
   }
+  // SF3: compactions, and the context's make-up at the last request before each one.
+  const before = new Map<string, number>();
+  let compactions = 0;
+  for (const s of sessions) {
+    const o = sessionOverhead(s, rules, opts.probe);
+    for (const c of s.compactions ?? []) {
+      const req = s.requests.filter((r) => r.at <= c).at(-1);
+      if (!req) continue;
+      compactions++;
+      const comp = composition(s, o, req);
+      for (const p of comp.parts) before.set(p.name, (before.get(p.name) ?? 0) + (comp.context === 0 ? 0 : p.tokens / comp.context));
+    }
+  }
+  const compacted = sessions.filter((s) => (s.compactions?.length ?? 0) > 0);
+  const claudeCompacted = compacted.filter((s) => s.agent === "claude-code");
+  const compaction: Report["compaction"] = {
+    sessions: sessions.length,
+    compacted: compacted.length,
+    compactions: compacted.reduce((t, s) => t + (s.compactions?.length ?? 0), 0),
+    // Only Claude Code logs whether a compaction was automatic; null when no compacted session says.
+    auto: claudeCompacted.length > 0 ? claudeCompacted.reduce((t, s) => t + (s.autoCompactions ?? 0), 0) : null,
+    before: [...before].map(([name, share]) => ({ name, share: Math.round((share / Math.max(1, compactions)) * 1000) / 10 })).sort((a, b) => b.share - a.share),
+  };
+
+  const home = opts.env.HOME || homedir();
+  const rulesLint = lintRules(rules, (p) => (shortPath(p, project) !== p ? shortPath(p, project) : p.startsWith(home) ? `~${p.slice(home.length)}` : p));
+
   const oversized = rules.filter((r) => r.tokens > RULES_LIMIT).map((r) => ({ path: r.path, tokens: r.tokens, sections: r.sections.slice(0, 5) }));
 
   // Fixes, biggest savings first.
@@ -255,6 +299,9 @@ export function analyze(opts: AnalyzeOptions): Report {
     const movable = r.sections.slice(0, 2);
     fixes.push({ id: `rules-${r.path}`, title: `Split ${shortPath(r.path, project)}: move ${movable.map((s) => `'${s.heading}'`).join(" and ")} to docs/ and reference them`, kind: "suggestion", savesPerTurn: movable.reduce((t, s) => t + s.tokens, 0), savesPer: "turn", detail: `It's ≈ ${r.tokens.toLocaleString("en-US")} tokens and loads into every session.` });
   }
+  const dupTokens = rulesLint.duplicates.reduce((t, d) => t + d.tokens, 0);
+  if (rulesLint.duplicates.length > 0) fixes.push({ id: "rules-duplicates", title: `Remove ${rulesLint.duplicates.length} repeated line${rulesLint.duplicates.length === 1 ? "" : "s"} from your rules files`, kind: "suggestion", savesPerTurn: dupTokens, savesPer: "turn", detail: `The same instruction is loaded more than once: ${rulesLint.duplicates.slice(0, 3).map((d) => d.places.join(" = ")).join("; ")}.` });
+  if (rulesLint.conflicts.length > 0) fixes.push({ id: "rules-conflicts", title: `Resolve ${rulesLint.conflicts.length} contradicting instruction${rulesLint.conflicts.length === 1 ? "" : "s"} in your rules files`, kind: "suggestion", savesPerTurn: 0, savesPer: "turn", detail: `The agent gets opposite instructions: ${rulesLint.conflicts.slice(0, 3).map((c) => `${c.a.place} vs ${c.b.place}`).join("; ")}.` });
   for (const r of repeatedReads.slice(0, 2)) fixes.push({ id: `reads-${r.file}`, title: `Add a short note about ${shortPath(r.file, project)} to your rules file`, kind: "suggestion", savesPerTurn: 0, savesPer: "turn", detail: `It's read ${r.perSession}× per session on average (${r.sessions} session${r.sessions === 1 ? "" : "s"}); a summary the agent can trust avoids re-reading it.` });
   fixes.sort((a, b) => (b.savesPer === "turn" ? b.savesPerTurn : b.savesPerTurn / 4) - (a.savesPer === "turn" ? a.savesPerTurn : a.savesPerTurn / 4));
 
@@ -269,10 +316,41 @@ export function analyze(opts: AnalyzeOptions): Report {
     during,
     latest,
     averages: { peakContext: Math.round(peak / n), requests: Math.round(requests / n) },
-    waste: { repeatedReads, noisyCommands, unusedServers, rulesFiles: oversized },
+    waste: { repeatedReads, noisyCommands, unusedServers, rulesFiles: oversized, rulesLint },
+    compaction,
     fixes,
     notes,
   };
+}
+
+export interface SessionSummary {
+  agent: Agent;
+  id: string;
+  started?: string;
+  requests: number;
+  peakContext: number;
+  compactions: number;
+  overhead: SessionOverhead;
+}
+
+export function summarizeSession(s: Session, rules: RulesFile[]): SessionSummary {
+  return {
+    agent: s.agent,
+    id: s.id,
+    ...(s.started && !Number.isNaN(s.started.getTime()) ? { started: s.started.toISOString() } : {}),
+    requests: s.requests.length,
+    peakContext: Math.max(0, ...s.requests.map((r) => r.context)),
+    compactions: s.compactions?.length ?? 0,
+    overhead: sessionOverhead(s, rules),
+  };
+}
+
+/** The one session whose id starts with `prefix` (case ignored). */
+export function findSession(sessions: Session[], prefix: string): Session {
+  const matches = sessions.filter((s) => s.id.toLowerCase().startsWith(prefix.toLowerCase()));
+  if (matches.length === 1) return matches[0] as Session;
+  if (matches.length === 0) throw new UserError(`No session starts with "${prefix}". ctxbloat sessions lists them.`);
+  throw new UserError(`"${prefix}" matches ${matches.length} sessions (${matches.slice(0, 4).map((s) => s.id.slice(0, 12)).join(", ")}…). Give more of the id.`);
 }
 
 /** Per-session factor from estimates to the exact logged size, used to scale command output. */

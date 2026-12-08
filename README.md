@@ -37,7 +37,8 @@ cd ~/code/your-project && ctxbloat
 
 - **Context before your first message:** the fixed overhead every request pays: system prompt, built-in tools, each MCP server's tool definitions, rules files (CLAUDE.md and its imports, AGENTS.md, GEMINI.md, Cursor rules).
 - **What fills sessions:** file reads, command output, MCP tool results, conversation, compaction summaries, as an average share of the context, with the biggest items.
-- **Waste:** MCP servers you never call in this project, files read 3+ times per session, commands whose output is huge, rules files that are too big (with their largest sections).
+- **Waste:** MCP servers you never call in this project, files read 3+ times per session, commands whose output is huge, rules files that are too big (with their largest sections), instructions loaded twice across CLAUDE.md and its imports, and instructions that contradict each other ("Always use tabs" in one file, "Never use tabs" in another).
+- **Compactions:** how many sessions hit compaction (and how many of those were automatic, because the context was full), and what filled the context just before.
 - **Fixes with savings:** each one says how many tokens it saves per turn (or per run) and whether ctxbloat can make it or you do.
 - **A flame graph and treemap** (`--html`) of one session, in a single offline file with a table view.
 
@@ -49,7 +50,17 @@ ctxbloat fix --apply      # asks, backs up, then disables unused Claude Code MCP
 ctxbloat compare          # after a new session: overhead before the fix vs now
 ctxbloat card             # ctxbloat-card.svg: "38,400 → 12,100 tokens", nothing else
 ctxbloat undo             # put it back
+ctxbloat sessions         # recent sessions with their ids
+ctxbloat compare a1b2 c3d4   # any two sessions side by side: overhead by source and MCP server, peak, compactions
 ```
+
+## In CI
+
+```bash
+ctxbloat check --max-overhead 15000
+```
+
+`check` adds up what each agent's configuration costs before the first message, its rules files and its MCP servers' tool definitions, and exits 1 when an agent is over the budget. It needs no sessions, so it runs in CI on a fresh checkout. MCP servers are sized from the [weight table](docs/weights.md) by their npm package, or with `--probe-mcp`; servers it can't size are listed, and the total is then a lower bound. The agent's own system prompt and built-in tools come on top.
 
 The automatic fix does what Claude Code's `/mcp` toggle does: it adds the servers to `disabledMcpServers` for this project in `~/.claude.json`, or to `disabledMcpjsonServers` in `.claude/settings.local.json` for servers from the project's `.mcp.json`. Other agents get the exact edit to make. `undo` restores the backup byte for byte, or, if Claude Code has rewritten the file since, removes only ctxbloat's entries.
 

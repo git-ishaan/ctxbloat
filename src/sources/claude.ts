@@ -44,6 +44,7 @@ export function readClaudeSession(file: string): Session {
   let project: string | undefined;
   let started: Date | undefined;
   const compactions: number[] = [];
+  let autoCompactions = 0;
   let id = file.split(/[\\/]/).at(-1)?.replace(/\.jsonl$/, "") ?? file;
 
   for (const line of readFileSync(file, "utf8").split("\n")) {
@@ -67,6 +68,7 @@ export function readClaudeSession(file: string): Session {
     }
     if (r.type === "system" && r.subtype === "compact_boundary") {
       compactions.push(items.length);
+      if ((r.compactMetadata as { trigger?: string } | undefined)?.trigger === "auto") autoCompactions++;
       continue;
     }
     if (r.type === "attachment") {
@@ -116,7 +118,7 @@ export function readClaudeSession(file: string): Session {
       }
     }
   }
-  return { agent: "claude-code", id, file, project, started, items, requests, ...(overhead ? { overhead } : {}), ...(compactions.length > 0 ? { compactions } : {}) };
+  return { agent: "claude-code", id, file, project, started, items, requests, ...(overhead ? { overhead } : {}), ...(compactions.length > 0 ? { compactions, autoCompactions } : {}) };
 }
 
 /** A short, content-free label: the file a tool read, the first words of a command, the MCP server. */

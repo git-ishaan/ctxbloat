@@ -25,6 +25,9 @@ ctxbloat matches sessions by folder: the folder you're in, or its git root. Run 
 | `ctxbloat fix --apply` | Asks, backs up the files, then makes the automatic fix (`--yes` skips the question) |
 | `ctxbloat undo` | Reverts the last applied fix (`--list` shows backups, `--id <id>` picks one, `--exact` restores bytes even if the file changed) |
 | `ctxbloat compare` | Fixed overhead when you applied the fix vs the newest session since |
+| `ctxbloat compare <a> <b>` | Two sessions side by side: fixed overhead by source and MCP server, peak context, requests, compactions, and the change. A prefix of each id is enough |
+| `ctxbloat sessions` | Recent sessions for this folder with the ids `compare` takes, their requests, peak, overhead and compactions |
+| `ctxbloat check` | What each agent's rules files and MCP tool definitions cost; needs no sessions. `--max-overhead <n>` exits 1 when an agent is over `n` tokens |
 | `ctxbloat card` | Writes `ctxbloat-card.svg` with before/after totals only |
 
 | Flag | Meaning |
@@ -36,6 +39,7 @@ ctxbloat matches sessions by folder: the folder you're in, or its git root. Run 
 | `--html` | Write the HTML report |
 | `--out-dir <dir>` | Where `--html` and `card` write (default: current folder) |
 | `--probe-mcp` | Start configured MCP servers to measure their tool definitions |
+| `--max-overhead <n>` | With `check`: the budget per agent, in tokens |
 
 Exit codes: 0 done; 1 nothing to do (`fix --apply` with no automatic fix, `compare` with no fix or no new session, an answer of "no"); 2 usage or runtime error.
 
@@ -45,6 +49,17 @@ Exit codes: 0 done; 1 nothing to do (`fix --apply` with no automatic fix, `compa
 - **During sessions** is the average share of each source in the context at the end of a session. The note on each line names the biggest item.
 - **Saves per turn** is how many tokens leave every request after the fix. **Per run** is per run of that command.
 - **Never used** means none of the server's tools were called in the analyzed sessions of that agent in this project.
+
+### Rules-file lint
+
+`--details` lists instructions an agent loads more than once and instructions that contradict each other, with `path:line` for each, and the report adds a fix for each kind.
+
+- **Repeated:** the same line, word for word after ignoring list markers, emphasis, code ticks, case and end punctuation, in two places one agent loads (for example CLAUDE.md and a file it imports). Each extra copy is paid on every request. Lines under 20 characters, headings, tables and code blocks are skipped. CLAUDE.md and AGENTS.md repeating each other isn't flagged: different agents load them.
+- **Contradicting:** an instruction and its opposite with "never", "don't", "do not" or "avoid" ("Always use tabs" / "Never use tabs"; "Use default exports" / "Avoid default exports"). Only the part before the first comma or "because", "unless", "when" is compared, so qualified rules aren't matched loosely. It's conservative on purpose: it misses contradictions phrased differently rather than inventing ones.
+
+### Compactions
+
+When a session was compacted, the report says how many of the analyzed sessions were, how many compactions were automatic (Claude Code logs whether the context filled up or you ran `/compact`; Codex doesn't), and the average make-up of the context at the last request before each compaction.
 
 ### Probing MCP servers
 
@@ -75,7 +90,13 @@ Backups live in `~/.ctxbloat/backups/<id>/` (`CTXBLOAT_HOME` to move it), one co
 ctxbloat --json | node -e 'const r = JSON.parse(require("fs").readFileSync(0, "utf8")); process.exit(r.overhead.total > 15000 ? 1 : 0)'
 ```
 
-A built-in `--max-overhead` check for team repos is planned (F10) but not built.
+For a team repo, `ctxbloat check --max-overhead 15000` checks the configuration itself, without sessions:
+
+```yaml
+- run: npx ctxbloat check --max-overhead 15000
+```
+
+It counts each agent's rules files (CLAUDE.md with its `@imports`, AGENTS.md, GEMINI.md, Cursor rules) and MCP servers. Servers are sized from the [weight table](weights.md) when their npm package is in it, or measured with `--probe-mcp` (which runs them). Remote servers and unknown packages are listed as not measured, and the total is then a lower bound. Each agent's own system prompt and built-in tools aren't included, since only a session records them, so leave room for them in the budget.
 
 ## 6. Troubleshooting
 

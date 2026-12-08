@@ -37,6 +37,8 @@ export interface Session {
   overhead?: LoggedOverhead;
   /** Item counts at each compaction; items before one no longer sit in the context of later requests. */
   compactions?: number[];
+  /** How many of those the agent made on its own because the context was full (Claude Code logs the trigger). */
+  autoCompactions?: number;
   /** True when the agent doesn't log usage (Cursor): every number is an estimate. */
   estimatedOnly?: boolean;
   /** MCP servers the agent logged calls to (Codex logs the server; Claude Code's are read from tool names). */
@@ -83,9 +85,18 @@ export interface Report {
     noisyCommands: { command: string; avgTokens: number; runs: number }[];
     unusedServers: { agent: Agent; server: string; configuredIn: string; tools: number; tokens: number }[];
     rulesFiles: { path: string; tokens: number; sections: { heading: string; tokens: number }[] }[];
+    /** SF1: the same instruction loaded twice, and instructions that contradict each other, per agent. */
+    rulesLint: RulesLint;
   };
+  /** SF3: how often sessions were compacted, and what filled the context just before. */
+  compaction: { sessions: number; compacted: number; compactions: number; auto: number | null; before: { name: string; share: number }[] };
   fixes: Fix[];
   notes: string[];
+}
+
+export interface RulesLint {
+  duplicates: { agent: Agent; text: string; tokens: number; places: string[] }[];
+  conflicts: { agent: Agent; a: { place: string; text: string }; b: { place: string; text: string } }[];
 }
 
 export class UserError extends Error {
