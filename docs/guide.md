@@ -2,7 +2,7 @@
 
 ## 1. Install and requirements
 
-Node.js 22.18 or newer. `npm install -g github:git-ishaan/ctxbloat` (or `npx ctxbloat` once it's on npm). No configuration and no account: ctxbloat reads files your agents already wrote.
+Node.js 22.18 or newer. `npm install -g ctxbloat`, or run it once without installing: `npx ctxbloat`. No configuration and no account: ctxbloat reads files your agents already wrote.
 
 ## 2. Quick start
 

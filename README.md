@@ -29,7 +29,7 @@ ctxbloat · last 2 Claude Code + 1 Codex + 1 Gemini CLI sessions in ~/code/api
 <sub>Real output on the test suite's fixture sessions.</sub>
 
 ```bash
-npm install -g github:git-ishaan/ctxbloat     # Node 22.18+; `npx ctxbloat` once it's on npm
+npm install -g ctxbloat     # Node 22.18+; or run it once with npx ctxbloat
 cd ~/code/your-project && ctxbloat
 ```
 
