@@ -54,6 +54,7 @@ export function readCodexSession(file: string): Session {
   let id = file;
   const compactions: number[] = [];
   let developerSeen = false;
+  const injected = new Set<string>();
   // token_count comes after the response it measures; the request held only the items before that response began.
   let responseStart: number | undefined;
   const output = () => {
@@ -107,7 +108,15 @@ export function readCodexSession(file: string): Session {
         items.push({ kind: "assistant", chars: text });
       }
       // AGENTS.md, environment context and other injected blocks arrive as tagged user/developer messages.
-      else if (p.role === "developer" || /^\s*<[\w_-]+>/.test(first)) items.push({ kind: "attachment", label: /^\s*<([\w_-]+)>/.exec(first)?.[1] ?? "instructions", chars: text });
+      else if (p.role === "developer" || /^\s*<[\w_-]+>/.test(first)) {
+        const label = /^\s*<([\w_-]+)>/.exec(first)?.[1] ?? "instructions";
+        // A resumed or forked rollout replays its opening blocks: the same AGENTS.md or environment block again
+        // before the first request isn't sent twice, and counting it would eat the fixed overhead.
+        const key = `${label}:${text}`;
+        if (requests.length === 0 && injected.has(key)) continue;
+        injected.add(key);
+        items.push({ kind: "attachment", label, chars: text });
+      }
       else items.push({ kind: "user", chars: text });
     } else if (p.type === "function_call" || p.type === "custom_tool_call") {
       output();

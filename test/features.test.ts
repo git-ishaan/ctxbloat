@@ -129,3 +129,27 @@ test("real-run fixes: rules notes only for project files; Codex note only with C
   const base = { agent: "claude-code" as const, id: "x", requests: 1, peakContext: 1, compactions: 0, overhead: { total: 10000, parts: [], estimated: true } };
   assert.match(renderCompare(base, { ...base, id: "y", overhead: { ...base.overhead, total: 9990 } }), /−10 \(<1%\)/);
 });
+
+test("Codex: a resumed rollout's replayed opening blocks aren't counted twice before the first request", async () => {
+  const { readCodexSession } = await import("../src/sources/codex.js");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const block = (text: string) => JSON.stringify({ timestamp: "2026-11-05T09:00:00.000Z", type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
+  const agents = `<user_instructions>${"Keep it small. ".repeat(500)}</user_instructions>`;
+  const lines = [
+    JSON.stringify({ timestamp: "2026-11-05T09:00:00.000Z", type: "session_meta", payload: { id: "r1", cwd: "/p" } }),
+    block(agents),
+    block("<environment_context>cwd /p</environment_context>"),
+    block("first prompt"),
+    block(agents),
+    block("<environment_context>cwd /p</environment_context>"),
+    block("first prompt, resumed"),
+    JSON.stringify({ timestamp: "2026-11-05T09:00:01.000Z", type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 9000, cached_input_tokens: 0, output_tokens: 10 } } } }),
+    block(agents),
+  ];
+  const file = join(mkdtempSync(join(tmpdir(), "ctxbloat-")), "rollout.jsonl");
+  writeFileSync(file, `${lines.join("\n")}\n`);
+  const s = readCodexSession(file);
+  const kinds = s.items.map((i) => `${i.kind}:${i.label ?? ""}`);
+  assert.deepEqual(kinds, ["attachment:user_instructions", "attachment:environment_context", "user:", "user:", "attachment:user_instructions"], "replays dropped before the first request only");
+});
