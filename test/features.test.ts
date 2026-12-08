@@ -101,3 +101,31 @@ test("F10: check sizes rules files and MCP servers per agent and enforces a budg
   assert.equal((await run(w, ["check", "--max-overhead", "lots"])).code, 2);
   assert.equal((await run(w, ["--max-overhead", "5"])).code, 2, "the flag belongs to check");
 });
+
+test("F10 locally: Claude Code servers use the sizes the newest session logged, including connectors no config lists", async () => {
+  const w = world({ agents: ["claude"] });
+  const claude = JSON.parse((await run(w, ["check", "--json"])).stdout).agents.find((a: { agent: string }) => a.agent === "claude-code");
+  const github = claude.items.find((i: { name: string }) => i.name === "github");
+  assert.ok(github.tokens > 0);
+  assert.equal(github.source, "logged in your newest Claude Code session");
+  assert.equal(claude.unmeasured, 0);
+  const { checkConfig } = await import("../src/check.js");
+  const r = checkConfig({ env: w.env, cwd: w.project, agents: ["claude-code"], logged: new Map([["github", 900], ["claude_ai_Docs", 4000]]) });
+  const connector = r.agents[0]?.items.find((i) => i.name === "claude_ai_Docs");
+  assert.deepEqual([connector?.tokens, connector?.source], [4000, "logged in your newest Claude Code session (plugin or connector)"]);
+});
+
+test("real-run fixes: rules notes only for project files; Codex note only with Codex sessions; <1% changes", async () => {
+  const { inProject } = await import("../src/analyze.js");
+  assert.equal(inProject("/repo/src/a.ts", "/repo"), true);
+  assert.equal(inProject("src/a.ts", "/repo"), true);
+  assert.equal(inProject("/tmp/scratch/zoom.png", "/repo"), false);
+  const w = world({ agents: ["claude"] });
+  mkdirSync(join(w.home, ".codex"), { recursive: true });
+  writeFileSync(join(w.home, ".codex", "config.toml"), '[mcp_servers.linear]\ncommand = "npx"\n');
+  const report = JSON.parse((await run(w, ["--json"])).stdout);
+  assert.ok(!report.notes.some((n: string) => n.includes("Codex")), report.notes.join("; "));
+  const { renderCompare } = await import("../src/report.js");
+  const base = { agent: "claude-code" as const, id: "x", requests: 1, peakContext: 1, compactions: 0, overhead: { total: 10000, parts: [], estimated: true } };
+  assert.match(renderCompare(base, { ...base, id: "y", overhead: { ...base.overhead, total: 9990 } }), /−10 \(<1%\)/);
+});

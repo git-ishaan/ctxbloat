@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { claudeToolPrefix, configuredServers, type ServerConfig } from "./mcp.js";
 import { type Agent, AGENT_LABELS, type Fix, type Item, type Part, type Report, type Request, type Session, UserError } from "./model.js";
 import type { ProbeResult } from "./probe.js";
@@ -302,11 +302,12 @@ export function analyze(opts: AnalyzeOptions): Report {
   const dupTokens = rulesLint.duplicates.reduce((t, d) => t + d.tokens, 0);
   if (rulesLint.duplicates.length > 0) fixes.push({ id: "rules-duplicates", title: `Remove ${rulesLint.duplicates.length} repeated line${rulesLint.duplicates.length === 1 ? "" : "s"} from your rules files`, kind: "suggestion", savesPerTurn: dupTokens, savesPer: "turn", detail: `The same instruction is loaded more than once: ${rulesLint.duplicates.slice(0, 3).map((d) => d.places.join(" = ")).join("; ")}.` });
   if (rulesLint.conflicts.length > 0) fixes.push({ id: "rules-conflicts", title: `Resolve ${rulesLint.conflicts.length} contradicting instruction${rulesLint.conflicts.length === 1 ? "" : "s"} in your rules files`, kind: "suggestion", savesPerTurn: 0, savesPer: "turn", detail: `The agent gets opposite instructions: ${rulesLint.conflicts.slice(0, 3).map((c) => `${c.a.place} vs ${c.b.place}`).join("; ")}.` });
-  for (const r of repeatedReads.slice(0, 2)) fixes.push({ id: `reads-${r.file}`, title: `Add a short note about ${shortPath(r.file, project)} to your rules file`, kind: "suggestion", savesPerTurn: 0, savesPer: "turn", detail: `It's read ${r.perSession}× per session on average (${r.sessions} session${r.sessions === 1 ? "" : "s"}); a summary the agent can trust avoids re-reading it.` });
+  // A rules-file note only helps for the project's own files, not temp files or screenshots elsewhere.
+  for (const r of repeatedReads.filter((x) => inProject(x.file, project)).slice(0, 2)) fixes.push({ id: `reads-${r.file}`, title: `Add a short note about ${shortPath(r.file, project)} to your rules file`, kind: "suggestion", savesPerTurn: 0, savesPer: "turn", detail: `It's read ${r.perSession}× per session on average (${r.sessions} session${r.sessions === 1 ? "" : "s"}); a summary the agent can trust avoids re-reading it.` });
   fixes.sort((a, b) => (b.savesPer === "turn" ? b.savesPerTurn : b.savesPerTurn / 4) - (a.savesPer === "turn" ? a.savesPerTurn : a.savesPerTurn / 4));
 
   if (sessions.some((s) => s.estimatedOnly)) notes.push("Cursor doesn't log token usage: its numbers are estimates from message sizes.");
-  if (!opts.probe && servers.some((s) => s.agent !== "claude-code")) notes.push("MCP tool definitions for Codex, Gemini CLI and Cursor aren't in their logs; run with --probe-mcp to measure them.");
+  if (!opts.probe && servers.some((s) => s.agent !== "claude-code" && sessions.some((x) => x.agent === s.agent))) notes.push("MCP tool definitions for Codex, Gemini CLI and Cursor aren't in their logs; run with --probe-mcp to measure them.");
 
   return {
     version: opts.version ?? "",
@@ -366,6 +367,9 @@ function scaleFor(s: Session, rules: RulesFile[], probe?: ProbeResult[]): number
 const contextStart = (s: Session, at: number) => Math.max(0, ...(s.compactions ?? []).filter((c) => c < at));
 
 const byAgentCount = (sessions: Session[], agent: Agent) => sessions.filter((s) => s.agent === agent).length;
+/** Relative paths (Codex logs them) are inside the project; absolute ones only under it. */
+export const inProject = (file: string, project: string) => !isAbsolute(file) || shortPath(file, project) !== file;
+
 /** A path inside the project as "src/x.ts" (either separator, since agents log both on Windows); others unchanged. */
 export function shortPath(p: string, project: string): string {
   const [a, b] = [p.replaceAll("\\", "/"), project.replaceAll("\\", "/")];

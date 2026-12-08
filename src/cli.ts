@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { analyze, findSession, loadSessions, summarizeSession } from "./analyze.js";
+import { analyze, findSession, loadSessions, sessionOverhead, summarizeSession } from "./analyze.js";
 import { checkConfig } from "./check.js";
 import { applyPlan, listBackups, planFix, previewPlan, undo } from "./fix.js";
 import { configuredServers } from "./mcp.js";
@@ -133,7 +133,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     let probe: ProbeResult[] | undefined;
     if (v["probe-mcp"]) probe = await runProbe(io, cwd, agents ?? AGENTS, v.json);
     if (command === "check") {
-      const result = checkConfig({ env: io.env, cwd, agents: agents ?? AGENTS, ...(probe ? { probe } : {}), ...(budget !== undefined ? { budget } : {}) });
+      const result = checkConfig({ env: io.env, cwd, agents: agents ?? AGENTS, ...(probe ? { probe } : {}), ...(budget !== undefined ? { budget } : {}), logged: loggedMcp(io.env, cwd, agents ?? AGENTS) });
       io.stdout(v.json ? JSON.stringify(result, null, 2) : renderCheck(result));
       return result.agents.some((x) => x.over) ? 1 : 0;
     }
@@ -176,6 +176,20 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       io.stderr(err.message);
       return 2;
     }
+    throw err;
+  }
+}
+
+/** MCP tool-definition sizes from the newest Claude Code session that logs them; empty in CI or without sessions. */
+function loggedMcp(env: NodeJS.ProcessEnv, cwd: string, agents: Agent[]): Map<string, number> {
+  if (!agents.includes("claude-code")) return new Map();
+  try {
+    const { sessions, rules } = loadSessions({ cwd, env, agents: ["claude-code"], sessions: 5 });
+    const ref = sessions.find((s) => (s.overhead?.tools.length ?? 0) > 0 && s.requests.length > 0);
+    const mcp = ref ? sessionOverhead(ref, rules).parts.find((p) => p.name === "MCP tool definitions") : undefined;
+    return new Map((mcp?.children ?? []).map((c) => [c.name, c.tokens]));
+  } catch (err) {
+    if (err instanceof UserError) return new Map();
     throw err;
   }
 }

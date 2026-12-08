@@ -1,4 +1,4 @@
-import { type SessionSummary, shortPath } from "./analyze.js";
+import { inProject, type SessionSummary, shortPath } from "./analyze.js";
 import type { CheckResult } from "./check.js";
 import { AGENT_LABELS, type Part, type Report } from "./model.js";
 
@@ -28,7 +28,8 @@ export function renderTerminal(r: Report, opts: { details?: boolean } = {}): str
     out.push("", "  During sessions (average share of the context at the end of a session)");
     for (const d of r.during.slice(0, opts.details ? 10 : 5)) {
       let note = "";
-      if (d.name === "File reads" && r.waste.repeatedReads[0]) note = `${rel(r.waste.repeatedReads[0].file, r.project)} read ${r.waste.repeatedReads[0].perSession}× per session`;
+      const reread = r.waste.repeatedReads.find((x) => inProject(x.file, r.project));
+      if (d.name === "File reads" && reread) note = `${rel(reread.file, r.project).slice(0, 50)} read ${reread.perSession}× per session`;
       else if (d.name === "Command output" && r.waste.noisyCommands[0]) note = `${r.waste.noisyCommands[0].command} output avg ≈ ${n(r.waste.noisyCommands[0].avgTokens)} tokens`;
       else if (d.top[0]) note = `biggest: ${rel(d.top[0].name, r.project).slice(0, 50)}`;
       out.push(`    ${pad(d.name, 26)} ${lpad(`${d.share}%`, 6)}   ${note}`);
@@ -99,7 +100,8 @@ export function renderCompare(a: SessionSummary, b: SessionSummary): string {
   const change = (x: number, y: number) => {
     const d = y - x;
     if (d === 0) return "same";
-    return `${d > 0 ? "+" : "−"}${n(Math.abs(d))}${x > 0 ? ` (${d > 0 ? "+" : "−"}${Math.round((Math.abs(d) / x) * 100)}%)` : ""}`;
+    const pct = Math.round((Math.abs(d) / x) * 100);
+    return `${d > 0 ? "+" : "−"}${n(Math.abs(d))}${x > 0 ? ` (${pct === 0 ? "<1" : `${d > 0 ? "+" : "−"}${pct}`}%)` : ""}`;
   };
   const row = (name: string, x: number, y: number, approx = true) => `  ${pad(name, 30)} ${lpad(`${approx ? "≈ " : ""}${n(x)}`, 10)} ${lpad(`${approx ? "≈ " : ""}${n(y)}`, 10)}   ${change(x, y)}`;
   const label = (s: SessionSummary) => `${AGENT_LABELS[s.agent]} ${s.id.slice(0, 8)} (${day(s.started)})`;
